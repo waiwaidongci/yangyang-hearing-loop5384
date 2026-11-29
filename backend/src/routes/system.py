@@ -8,6 +8,7 @@ from src.controllers.dependencies import Admin, Db
 from src.domain.project_info import PROJECT
 from src.domain.spec import COLUMNS, EXAMPLE_OPTIONS, PARAMETERS
 from src.models.audit import Audit
+from src.services import merges
 from src.services.queue import redis_client
 
 router = APIRouter()
@@ -25,7 +26,16 @@ def health(session: Db):
 
 @router.get('/spec')
 def project_spec():
-    return {**PROJECT, 'columns': COLUMNS, 'parameters': PARAMETERS, 'example_options': EXAMPLE_OPTIONS}
+    return {**PROJECT, 'columns': COLUMNS, 'parameters': PARAMETERS, 'example_options': EXAMPLE_OPTIONS,
+            'partition': {
+                'merge_records': 'POST /api/merges 记录并号；POST /api/merges/{id}/retract 撤回',
+                'semantics': '并号关系可传递，内外两层都按实体影厅留出，交互模型与主效应模型共用同一划分。',
+            }}
+
+
+@router.get('/merges')
+def merge_state(session: Db, actor: Admin):
+    return merges.status_info(session)
 
 
 @router.get('/audit')

@@ -9,8 +9,10 @@ from .spec import INTERACTIONS
 def make_plan(
     seats: tuple[Seat, ...], risks: np.ndarray, baseline: np.ndarray,
     contributions: np.ndarray, interactions: tuple[str, ...], threshold: float, budget: int,
+    entity_ids: list[str] | None = None,
 ) -> list[dict]:
-    ordered = sorted(range(len(seats)), key=lambda index: (-risks[index], seats[index].key))
+    entity_ids = entity_ids or [seat.auditorium_id for seat in seats]
+    ordered = sorted(range(len(seats)), key=lambda index: (-risks[index], entity_ids[index], seats[index].key))
     items = []
     scheduled = 0
     for rank, index in enumerate(ordered, start=1):
@@ -34,6 +36,7 @@ def make_plan(
                 check = INTERACTIONS[driver]["check"]
         items.append({
             "auditorium_id": seat.auditorium_id,
+            "auditorium_entity_id": entity_ids[index],
             "zone_id": seat.zone_id,
             "seat_id": seat.seat_id,
             "failure_risk": risk,

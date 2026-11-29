@@ -6,6 +6,7 @@ from statistics import mean
 
 import numpy as np
 
+from .auditoria import PartitionSnapshot, validate_ledger
 from .decisions import make_plan
 from .fitting import L2_PENALTY, feature_matrix, fit
 from .records import SeatLedger
@@ -58,17 +59,28 @@ def _select(
     return best_choice
 
 
-def analyze(rows: SeatLedger, options: dict) -> dict:
-    """Evaluate on held-out history and rank seats in wholly separate candidate halls."""
+def analyze(rows: SeatLedger, options: dict, partition: PartitionSnapshot | None = None) -> dict:
+    """Evaluate on held-out physical halls and rank seats in separate ones.
+
+    Both the outer held-out fold and the inner interaction selection group
+    seats by physical auditorium (after renumbering merges), never by the
+    printed label, so an old/new number pair cannot leak across the split.
+    """
     if not isinstance(rows, SeatLedger):
         raise ValueError("分析输入必须由 parse_rows 生成。")
+    if partition is None:
+        partition = PartitionSnapshot.unchanged(
+            tuple(sorted({seat.auditorium_id for seat in rows.historical + rows.candidates}))
+        )
+    validate_ledger(rows, partition)
+    mapping = partition.mapping()
     settings = _settings(options)
     choices = tuple(choice for size in range(settings["max_interactions"] + 1)
                     for choice in combinations(INTERACTIONS, size))
     features = feature_matrix(rows.historical)
     candidate_features = feature_matrix(rows.candidates)
     labels = np.array([seat.failed for seat in rows.historical], dtype=float)
-    groups = np.array([seat.auditorium_id for seat in rows.historical])
+    groups = np.array([mapping[seat.auditorium_id] for seat in rows.historical])
     folds = []
     try:
         for hall in sorted(set(groups.tolist())):
@@ -80,6 +92,7 @@ def analyze(rows: SeatLedger, options: dict) -> dict:
             reference, _ = fit(train_x, train_y, ()).score(features[held_out])
             folds.append({
                 "auditorium_id": hall,
+                "labels": list(partition.entity(hall).labels),
                 "seat_count": int(held_out.sum()),
                 "failure_count": int(labels[held_out].sum()),
                 "mean_failure_risk": float(risks.mean()),
@@ -95,8 +108,9 @@ def analyze(rows: SeatLedger, options: dict) -> dict:
     if not np.isfinite(risks).all() or not np.isfinite(baseline).all() or not np.isfinite(contributions).all():
         raise ValueError("候选座位风险计算产生非有限结果。")
 
+    candidate_mapping = [mapping[seat.auditorium_id] for seat in rows.candidates]
     items = make_plan(rows.candidates, risks, baseline, contributions, selected,
-                      settings["risk_threshold"], settings["remeasure_budget"])
+                      settings["risk_threshold"], settings["remeasure_budget"], candidate_mapping)
     interaction_brier = mean(fold["interaction_brier"] for fold in folds)
     main_effects_brier = mean(fold["main_effects_brier"] for fold in folds)
     return {
@@ -104,7 +118,7 @@ def analyze(rows: SeatLedger, options: dict) -> dict:
             "historical_auditorium_count": len(folds),
             "historical_seat_count": len(rows.historical),
             "historical_failure_count": int(labels.sum()),
-            "candidate_auditorium_count": len({seat.auditorium_id for seat in rows.candidates}),
+            "candidate_auditorium_count": len({mapping[seat.auditorium_id] for seat in rows.candidates}),
             "candidate_seat_count": len(items),
             "interaction_oof_brier": interaction_brier,
             "main_effects_oof_brier": main_effects_brier,
@@ -129,8 +143,13 @@ def analyze(rows: SeatLedger, options: dict) -> dict:
             },
             "selection": "外层整厅留出用于消融评估。内层整厅留出按影厅等权的平均 Brier 分数选交互，同分优先较少交互。",
             "brier_definition": "每厅计算风险概率与实测失败标签之差的平方均值，再对各厅等权平均。分数越低越好。",
+            "auditorium_partition": {
+                "merge_revision": partition.merge_revision,
+                "fingerprint": partition.fingerprint,
+                "entities": [entity.as_dict() for entity in partition.entities],
+            },
             "folds": folds,
             "candidate_interactions": list(selected),
-            "intended_use": "只用于排序候选座位及安排复测。影厅完整性依赖导入台账与座位清单核对。",
+            "intended_use": "只用于排序候选座位及安排复测。影厅完整性依赖导入台账、座位清单与并号记录核对。",
         },
     }

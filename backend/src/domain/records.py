@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import isfinite
 
+from .auditoria import PartitionSnapshot, validate_ledger
 from .spec import COLUMNS
 
 
@@ -26,6 +27,21 @@ class Seat:
 class SeatLedger:
     historical: tuple[Seat, ...]
     candidates: tuple[Seat, ...]
+    labels: tuple[str, ...] = ()
+
+    def roles(self) -> dict[str, str]:
+        """Classify every printed label as historical, candidate, or both."""
+        from .auditoria import CANDIDATE, HISTORICAL, MIXED
+
+        roles: dict[str, set[str]] = {}
+        for seat in self.historical:
+            roles.setdefault(seat.auditorium_id, set()).add(HISTORICAL)
+        for seat in self.candidates:
+            roles.setdefault(seat.auditorium_id, set()).add(CANDIDATE)
+        return {
+            label: MIXED if len(found) > 1 else next(iter(found))
+            for label, found in roles.items()
+        }
 
 
 def _number(row: dict[str, str], column: str, line: int, upper: float | None = None) -> float:
@@ -39,7 +55,8 @@ def _number(row: dict[str, str], column: str, line: int, upper: float | None = N
     return value
 
 
-def parse_rows(raw_rows: list[dict[str, str]]) -> SeatLedger:
+def parse_rows(raw_rows: list[dict[str, str]], snapshot: PartitionSnapshot | None = None) -> SeatLedger:
+    """Parse a ledger; when a merge snapshot is supplied, split by entity hall."""
     if not isinstance(raw_rows, list) or not raw_rows:
         raise ValueError("至少需要一行座位台账。")
     columns = set(COLUMNS)
@@ -73,10 +90,11 @@ def parse_rows(raw_rows: list[dict[str, str]]) -> SeatLedger:
             raise ValueError(f"影厅 {hall} 同时包含历史和候选座位，须按整厅分开。")
     if not any("pending" in statuses for statuses in status_by_hall.values()):
         raise ValueError("至少需要一个有待复测座位的独立候选影厅。")
-    for result in ("pass", "fail"):
-        if sum(result in statuses for statuses in status_by_hall.values()) < 3:
-            raise ValueError(f"历史台账中 {result} 至少须出现在三个不同影厅，以支持双层留出。")
 
     ordered = [seats[key] for key in sorted(seats)]
-    return SeatLedger(tuple(seat for seat in ordered if seat.failed is not None),
-                      tuple(seat for seat in ordered if seat.failed is None))
+    ledger = SeatLedger(tuple(seat for seat in ordered if seat.failed is not None),
+                        tuple(seat for seat in ordered if seat.failed is None),
+                        tuple(sorted(status_by_hall)))
+    effective = snapshot if snapshot is not None else PartitionSnapshot.unchanged(ledger.labels)
+    validate_ledger(ledger, effective)
+    return ledger

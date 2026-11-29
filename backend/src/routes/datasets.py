@@ -5,6 +5,7 @@ from src.controllers.dependencies import Actor, Db, Writer
 from src.domain.fixtures import demo_rows
 from src.domain.spec import COLUMNS
 from src.schemas.datasets import DatasetImport, DatasetInfo
+from src.services import merges
 from src.services.catalog import get_dataset, import_dataset, list_datasets, overview
 from src.utils.csv_files import write_rows
 
@@ -25,7 +26,13 @@ def demo_template(actor: Writer):
 @router.get('/{dataset_id}')
 def detail(dataset_id: int, session: Db, actor: Writer, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
     dataset = get_dataset(session, dataset_id)
-    return {**overview(dataset), 'rows': dataset.rows[offset:offset + limit]}
+    snapshot = merges.snapshot_of(merges.state(session), dataset.rows)
+    conflicts = merges.pending_conflicts_for(session, dataset.id)
+    return {**overview(dataset),
+            'rows': dataset.rows[offset:offset + limit],
+            'partition': snapshot.as_dict(),
+            'conflicts': [{'kind': conflict.kind, 'detail': conflict.detail,
+                           'created_at': conflict.created_at} for conflict in conflicts]}
 
 
 @router.post('', response_model=DatasetInfo, status_code=201)

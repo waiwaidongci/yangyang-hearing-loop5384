@@ -12,6 +12,12 @@
 
 算法为 分区留出的受限交互与消融。主要业务模块为座位测量、交互筛选、补测清单。合成样本只用于验证模型流程。
 
+### 换厅号与并号
+
+影院换过厅号时，同一实体影厅会以旧号和新号混进训练与验证。负责人通过 `POST /api/merges` 记录并号事实（`left_label`、`right_label`），并号关系可传递（并查集），内外两层留出都按**实体影厅**分组，交互模型与主效应模型共用同一划分；候选厅与历史同厅时停止计算。`POST /api/merges/{id}/retract` 追加撤回记录，历史不删除，旧成绩仍可回读。
+
+晚到的并号记录若改变某次运行的留出划分、或使候选厅与历史同厅，该运行旧成绩暂停验收（`acceptance=paused`），正式导出与查阅账号可见性一并收紧；按新划分重算并重新签发后恢复。原签发记录和 `result` 字段保留可回读。更正与签发并发时，正式导出只认当下已生效的划分：判定在请求时从并号记录重新计算，不缓存结论。并号状态见 `GET /api/merges`，台账详情返回其 `partition` 与未解决的 `conflicts`。
+
 ## 启动与接口
 
 业务入口为 FastAPI JSON 与 CSV。`/api/openapi.json` 提供接口契约，`/api/spec` 提供本项目列名、参数范围和请求示例参数。
@@ -67,5 +73,6 @@ python3 -c 'import json,sys; print(json.dumps({"name":"验收回导台账","csv"
 5. 08:40，负责人调用 `POST /api/runs/{run_id}/review`，发送 `{"decision":"approved","note":"已核对输入、计算和业务建议"}`。
 6. 08:45，使用查阅账号下载 `GET /api/runs/{run_id}/export/items` 与 `/export/metrics`。写入请求和私有读取需要 `Authorization: Bearer <access_token>`。
 7. 08:50，负责人在 `GET /api/audit` 核对导入、排队、执行、完成及复核状态。
+8. 若晚到并号记录改变了留出划分，`GET /api/runs/{run_id}` 的 `acceptance` 变为 `paused`，第 6 步导出返回 409 并提示重算；核对 `GET /api/merges`，修正台账或 `POST /api/merges/{id}/retract` 撤回错误记录，再重算并重新签发。
 
 状态和角色集中在 `backend/src/constants/workflow.py`，由 API schema、服务和数据表引用。项目模型在 `backend/src/domain`，依次包含数据契约、演示采样、行校验、拟合、评估和业务决策。项目首次在容器数据库运行时由 `backend/migrations/bootstrap.py` 建表。用 `docker compose down` 停止，演示验收完成后可用 `docker compose down -v --remove-orphans` 移除演示卷。

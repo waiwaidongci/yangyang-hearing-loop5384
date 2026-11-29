@@ -19,6 +19,8 @@ class RunInfo(BaseModel):
     status: RunStatus
     settings: dict
     decision: str | None
+    acceptance: str = 'pending'
+    partition: dict | None = None
 
 
 class ReviewCreate(BaseModel):
